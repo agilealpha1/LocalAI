@@ -7993,7 +7993,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "The body replaces every field but folder: a body without folder or folders keeps the folders the agent has, so a client that does not know the fields cannot widen the agent, and folders [] (or folder {path: \"\"}) clears them. Chats that already run with the agent use the new definition from their next turn.",
+                "description": "The body replaces the agent, but a few fields are kept when it leaves them out, so a client that does not know them cannot change them. Among them: folder and folders (folders [] or folder {path: \"\"} clears), plugins ([] clears), network (\"off\" or \"\" turns it off) and sandbox_profile (\"\" is the default). Chats that already run with the agent use the new definition from their next turn.",
                 "tags": [
                     "chats"
                 ],
@@ -10106,7 +10106,7 @@ const docTemplate = `{
         },
         "/api/chats/files/content": {
             "get": {
-                "description": "Files are served as downloads. With inline=1 an image, PDF, plain text, audio or video is shown by the browser instead. Ranges are supported.",
+                "description": "Files are served as downloads. With inline=1 an image, PDF, plain text, audio or video is shown by the browser instead. Ranges are supported. The ETag names the content, so a client that sends it in If-None-Match gets 304 while the file is unchanged.",
                 "produces": [
                     "application/octet-stream"
                 ],
@@ -10135,6 +10135,9 @@ const docTemplate = `{
                         "schema": {
                             "type": "file"
                         }
+                    },
+                    "304": {
+                        "description": "The content matches If-None-Match"
                     }
                 }
             },
@@ -18734,8 +18737,17 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "403": {
+                        "description": "Worker pool with authentication off: the request was not made on the machine that runs LocalAI",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
                     "503": {
-                        "description": "Distributed mode is not enabled",
+                        "description": "Neither distributed mode nor the worker pool is enabled",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -25470,6 +25482,38 @@ const docTemplate = `{
                         "description": "Response",
                         "schema": {
                             "$ref": "#/definitions/localai.PromptCacheClearResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/prompt-cache/reclaim": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "prompt-cache"
+                ],
+                "summary": "Free the space that LocalAI owns on this server, as the reclaimer does when the disk runs low. Dry run by default.",
+                "parameters": [
+                    {
+                        "description": "dry_run, true by default",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/localai.PromptCacheReclaimRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Response",
+                        "schema": {
+                            "$ref": "#/definitions/diskreclaim.Report"
                         }
                     }
                 }
@@ -33988,6 +34032,120 @@ const docTemplate = `{
                 }
             }
         },
+        "diskreclaim.Item": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "description": "Deleted is true when the item was removed. In a dry run it is false.",
+                    "type": "boolean"
+                },
+                "error": {
+                    "description": "Error is why a deletion failed, when it did.",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID names the thing for people: a path relative to the directory the\nSource owns, or a model name. It never holds an absolute path.",
+                    "type": "string"
+                },
+                "last_used": {
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "Reason says why it is a candidate, for the log and the report.",
+                    "type": "string"
+                },
+                "size": {
+                    "description": "Size is what deleting it frees, in bytes.",
+                    "type": "integer"
+                },
+                "tier": {
+                    "$ref": "#/definitions/diskreclaim.Tier"
+                }
+            }
+        },
+        "diskreclaim.Report": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "dry_run": {
+                    "type": "boolean"
+                },
+                "free_after": {
+                    "type": "integer"
+                },
+                "free_before": {
+                    "description": "FreeBefore, FreeAfter, Low and Target are bytes. Target is the free\nspace the run aims for: Low plus the margin.",
+                    "type": "integer"
+                },
+                "freed": {
+                    "description": "Freed is what was (or in a dry run would be) freed.",
+                    "type": "integer"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/diskreclaim.Item"
+                    }
+                },
+                "low": {
+                    "type": "integer"
+                },
+                "manual": {
+                    "type": "boolean"
+                },
+                "met": {
+                    "description": "Met is true when the free space reached the target.",
+                    "type": "boolean"
+                },
+                "target": {
+                    "type": "integer"
+                },
+                "tiers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/diskreclaim.TierSummary"
+                    }
+                }
+            }
+        },
+        "diskreclaim.Tier": {
+            "type": "string",
+            "enum": [
+                "staging",
+                "prompt_cache",
+                "backends",
+                "staged_models"
+            ],
+            "x-enum-varnames": [
+                "TierStaging",
+                "TierPromptCache",
+                "TierBackends",
+                "TierStagedModels"
+            ]
+        },
+        "diskreclaim.TierSummary": {
+            "type": "object",
+            "properties": {
+                "bytes": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "files": {
+                    "type": "integer"
+                },
+                "skipped": {
+                    "description": "Skipped says why the tier did not run.",
+                    "type": "string"
+                },
+                "tier": {
+                    "$ref": "#/definitions/diskreclaim.Tier"
+                }
+            }
+        },
         "enginesettings.Advice": {
             "type": "object",
             "properties": {
@@ -38490,6 +38648,15 @@ const docTemplate = `{
                 }
             }
         },
+        "localai.PromptCacheReclaimRequest": {
+            "type": "object",
+            "properties": {
+                "dry_run": {
+                    "description": "DryRun lists what would be deleted and deletes nothing. It defaults to\ntrue: a caller must ask for a real run.",
+                    "type": "boolean"
+                }
+            }
+        },
         "localai.RecommendedHardwareInfo": {
             "type": "object",
             "properties": {
@@ -42422,6 +42589,26 @@ const docTemplate = `{
                 }
             }
         },
+        "promptcache.Reclaimed": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "description": "At is the time of the run, in Unix seconds.",
+                    "type": "integer"
+                },
+                "bytes": {
+                    "type": "integer"
+                },
+                "dry_run": {
+                    "description": "DryRun is true when nothing was deleted.",
+                    "type": "boolean"
+                },
+                "files": {
+                    "description": "Files and Bytes are what the run deleted.",
+                    "type": "integer"
+                }
+            }
+        },
         "promptcache.Result": {
             "type": "object",
             "properties": {
@@ -42473,6 +42660,18 @@ const docTemplate = `{
                     "description": "MaxBytes is the configured cap, EffectiveCapBytes the cap the sweep\nenforced: never more than the cache plus the free space over the low\nwatermark, so the cache never fills the disk.",
                     "type": "integer"
                 },
+                "previous_bad_seconds": {
+                    "description": "PreviousBadSeconds is, after a return to StateOn, how long the cache\nstayed paused or disabled. 0 in any other state.",
+                    "type": "integer"
+                },
+                "reclaimed": {
+                    "description": "Reclaimed is what the last reclaim run freed before this sweep.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/promptcache.Reclaimed"
+                        }
+                    ]
+                },
                 "removed": {
                     "description": "Removed is what the sweep deleted.",
                     "allOf": [
@@ -42484,6 +42683,10 @@ const docTemplate = `{
                 "shares_models_disk": {
                     "description": "SharesModelsDisk is true when the models are on the same filesystem.",
                     "type": "boolean"
+                },
+                "since": {
+                    "description": "Since is the time, in Unix seconds, of the last change of State seen\nby this process, or 0 when the state has not changed since start (a\nnode that starts paused reports its start). Alerts key on it.",
+                    "type": "integer"
                 },
                 "state": {
                     "$ref": "#/definitions/promptcache.State"
@@ -42517,6 +42720,10 @@ const docTemplate = `{
                 "bytes": {
                     "type": "integer"
                 },
+                "can_reclaim": {
+                    "description": "CanReclaim is true when an administrator can run the reclaimer of the\nnode from this server (\"Free space now\").",
+                    "type": "boolean"
+                },
                 "enabled": {
                     "description": "Enabled is false when the tier is off on the node; Error says why a\nnode gave no usage (offline, no answer).",
                     "type": "boolean"
@@ -42539,12 +42746,33 @@ const docTemplate = `{
                 "node": {
                     "type": "string"
                 },
+                "node_id": {
+                    "description": "NodeID is the id of the node in the cluster, empty for this server.",
+                    "type": "string"
+                },
                 "off_reason": {
                     "description": "OffReason says why the tier is off on the node: no_path,\nswitched_off, network_disk or not_writable.",
                     "type": "string"
                 },
                 "status": {
                     "$ref": "#/definitions/promptcache.Status"
+                }
+            }
+        },
+        "promptcachesvc.ReclaimSwitches": {
+            "type": "object",
+            "properties": {
+                "critical_free_mib": {
+                    "type": "integer"
+                },
+                "dry_run": {
+                    "type": "boolean"
+                },
+                "low_free_mib": {
+                    "type": "integer"
+                },
+                "on": {
+                    "type": "boolean"
                 }
             }
         },
@@ -42560,6 +42788,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/promptcachesvc.NodeStatus"
                     }
+                },
+                "reclaim": {
+                    "description": "Reclaim is the switches and the marks of the disk space reclaimer, as\nthe banner and the inbox items show them next to the link to the\nsettings.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/promptcachesvc.ReclaimSwitches"
+                        }
+                    ]
                 },
                 "shared": {
                     "description": "Shared is true when every user shares one namespace.",
@@ -42955,6 +43191,10 @@ const docTemplate = `{
                 "max_size_bytes": {
                     "description": "MaxSizeBytes is the most the category may use.",
                     "type": "integer"
+                },
+                "min_free_auto": {
+                    "description": "MinFreeAuto is true when the floor follows the low watermark of the\ndisk prompt cache. MinFreeBytes then holds the watermark of this disk.",
+                    "type": "boolean"
                 },
                 "min_free_bytes": {
                     "description": "MinFreeBytes is the free space to keep, as an amount.",
@@ -45888,10 +46128,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "network": {
+                    "description": "Network is the network preset (see ChatsAgent). A write without it keeps\nthe stored one; \"off\" or an empty string turns the network off.",
                     "type": "string"
                 },
                 "plugins": {
-                    "description": "Plugins are the install IDs of the plugins the agent may use.",
+                    "description": "Plugins are the install IDs of the plugins the agent may use. A write\nwithout them keeps the stored ones; an empty list clears them.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -45923,7 +46164,7 @@ const docTemplate = `{
                     "example": 2
                 },
                 "sandbox_profile": {
-                    "description": "SandboxProfile is the sandbox profile of the agent (see ChatsAgent).\nA profile ID, or empty for the default; a value that is not a profile ID\nis 400.",
+                    "description": "SandboxProfile is the sandbox profile of the agent (see ChatsAgent).\nA profile ID, or empty for the default; a value that is not a profile ID\nis 400. A write without it keeps the stored one.",
                     "type": "string"
                 },
                 "send_to": {
